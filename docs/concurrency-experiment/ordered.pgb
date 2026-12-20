@@ -1,0 +1,11 @@
+\set f random(4,8)
+\set o random(1,4)
+\set t 4 + (:f - 4 + :o) % 5
+\set amt random(1,500)
+BEGIN;
+SELECT id FROM accounts WHERE id IN (:f, :t) ORDER BY id FOR UPDATE;
+INSERT INTO transactions(type,status,reference) VALUES ('TRANSFER','COMPLETED', md5(random()::text||clock_timestamp()::text)) RETURNING id AS txid \gset
+UPDATE accounts SET balance = balance - :amt WHERE id = :f RETURNING balance AS fb \gset
+UPDATE accounts SET balance = balance + :amt WHERE id = :t RETURNING balance AS tb \gset
+INSERT INTO ledger_entries(transaction_id,account_id,direction,amount,balance_after) VALUES (:txid,:f,'DEBIT',:amt,:fb),(:txid,:t,'CREDIT',:amt,:tb);
+END;
