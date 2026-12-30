@@ -1,5 +1,8 @@
 package com.example.ledger;
 
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
 import java.util.UUID;
 
 import com.example.ledger.account.Account;
@@ -18,28 +21,61 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.containers.MySQLContainer;
+import org.testcontainers.utility.DockerImageName;
 
 /**
- * Starts one real PostgreSQL and one real Redis (shared by every test class) and boots the full application.
- * Requires Docker. Tests call the services directly, so no HTTP or JWT is involved.
+ * Starts one real MySQL 8.4 (InnoDB) and one real Redis 7 (shared by every test class) and boots the full application.
+ * Requires Docker. Flyway runs with ledger_migrator privileges and the runtime datasource uses ledger_app privileges,
+ * matching the production least-privilege database setup.
  */
 @SpringBootTest
 public abstract class AbstractIntegrationTest {
 
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
-    static final GenericContainer<?> REDIS = new GenericContainer<>("redis:7-alpine").withExposedPorts(6379);
+    static final MySQLContainer<?> MYSQL = new MySQLContainer<>(DockerImageName.parse("mysql:8.4"))
+            .withDatabaseName("ledger")
+            .withUsername("root")
+            .withPassword("root-test")
+            .withEnv("MYSQL_ROOT_HOST", "%")
+            .withCommand(
+                    "--character-set-server=utf8mb4",
+                    "--collation-server=utf8mb4_0900_ai_ci",
+                    "--default-time-zone=+00:00",
+                    "--innodb-rollback-on-timeout=ON",
+                    "--log-bin-trust-function-creators=1")
+            .withInitScript("test-mysql-init.sql");
+
+    static final GenericContainer<?> REDIS = new GenericContainer<>(DockerImageName.parse("redis:7-alpine"))
+            .withExposedPorts(6379);
 
     static {
-        POSTGRES.start();
+        MYSQL.start();
         REDIS.start();
+    }
+
+    protected static String mysqlJdbcUrl() {
+        return "jdbc:mysql://" + MYSQL.getHost() + ":" + MYSQL.getMappedPort(3306)
+                + "/ledger?useUnicode=true&characterEncoding=utf8"
+                + "&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&preserveInstants=true"
+                + "&sslMode=DISABLED&allowPublicKeyRetrieval=true";
+    }
+
+    protected static Connection openMigratorConnection() throws SQLException {
+        return DriverManager.getConnection(mysqlJdbcUrl(), "ledger_migrator", "ledger-migrator-test");
+    }
+
+    protected static Connection openRuntimeConnection() throws SQLException {
+        return DriverManager.getConnection(mysqlJdbcUrl(), "ledger_app", "ledger-app-test");
     }
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
-        registry.add("spring.datasource.username", POSTGRES::getUsername);
-        registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add("spring.datasource.url", AbstractIntegrationTest::mysqlJdbcUrl);
+        registry.add("spring.datasource.driver-class-name", () -> "com.mysql.cj.jdbc.Driver");
+        registry.add("spring.datasource.username", () -> "ledger_app");
+        registry.add("spring.datasource.password", () -> "ledger-app-test");
+        registry.add("spring.flyway.user", () -> "ledger_migrator");
+        registry.add("spring.flyway.password", () -> "ledger-migrator-test");
         registry.add("spring.data.redis.host", REDIS::getHost);
         registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
         registry.add("app.jwt.secret", () -> "dGVzdC1zZWNyZXQtdGVzdC1zZWNyZXQtdGVzdC0xMjM0NTY3");

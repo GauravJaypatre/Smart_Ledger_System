@@ -1,6 +1,5 @@
 package com.example.ledger.account;
 
-import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -14,14 +13,15 @@ import org.springframework.data.repository.query.Param;
 public interface AccountRepository extends JpaRepository<Account, Long> {
 
     /**
-     * Locks the given accounts with a row-level write lock, always in ascending id order.
-     * A fixed lock order is what prevents deadlocks between A->B and B->A transfers.
+     * Locks one account with a row-level write lock (SELECT ... FOR UPDATE) by primary key.
+     * Callers locking multiple accounts must invoke this individually in ascending id order so
+     * InnoDB row lock acquisition order is deterministic regardless of query planner choices.
      * IMPORTANT: do not load these accounts earlier in the same transaction. A row already in the
      * persistence context would keep its old (possibly stale) balance after the lock is granted.
      */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select a from Account a where a.id in :ids order by a.id")
-    List<Account> lockAllByIdOrdered(@Param("ids") Collection<Long> ids);
+    @Query("select a from Account a where a.id = :id")
+    Optional<Account> lockById(@Param("id") Long id);
 
     List<Account> findByUserIdOrderById(Long userId);
 

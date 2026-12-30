@@ -27,7 +27,7 @@ public class StatementJob {
     @Column(nullable = false, length = 16)
     private JobStatus status;
 
-    @Column(columnDefinition = "TEXT")
+    @Column(columnDefinition = "LONGTEXT")
     private String content;
 
     @Column(columnDefinition = "TEXT")

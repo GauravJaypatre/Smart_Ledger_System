@@ -1,5 +1,6 @@
 package com.example.ledger.common;
 
+import java.sql.SQLException;
 import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
@@ -7,6 +8,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.dao.PessimisticLockingFailureException;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -51,8 +53,8 @@ public class GlobalExceptionHandler {
                 .body(ErrorResponse.of("CONCURRENT_MODIFICATION", "The resource was modified concurrently, retry"));
     }
 
-    @ExceptionHandler(PessimisticLockingFailureException.class)
-    public ResponseEntity<ErrorResponse> handleLock(PessimisticLockingFailureException e) {
+    @ExceptionHandler({PessimisticLockingFailureException.class, QueryTimeoutException.class})
+    public ResponseEntity<ErrorResponse> handleLock(Exception e) {
         log.warn("Could not acquire row lock: {}", e.getMessage());
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                 .body(ErrorResponse.of("LOCK_TIMEOUT", "System is busy, please retry"));
@@ -74,8 +76,34 @@ public class GlobalExceptionHandler {
             return ResponseEntity.status(springError.getStatusCode())
                     .body(ErrorResponse.of("HTTP_" + status, "Request could not be processed"));
         }
+        SQLException sql = findSqlException(e);
+        if (sql != null) {
+            int code = sql.getErrorCode();
+            // MySQL 1205 = lock wait timeout, 1213 = deadlock
+            if (code == 1205 || code == 1213) {
+                log.warn("MySQL locking failure (code {}): {}", code, sql.getMessage());
+                return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                        .body(ErrorResponse.of("LOCK_TIMEOUT", "System is busy, please retry"));
+            }
+            // MySQL 3819 = CHECK constraint violated, 1062 = duplicate key, 1451/1452 = FK violation
+            if (code == 3819 || code == 1062 || code == 1451 || code == 1452) {
+                log.warn("MySQL constraint violation (code {}): {}", code, sql.getMessage());
+                return ResponseEntity.status(HttpStatus.CONFLICT)
+                        .body(ErrorResponse.of("DATA_INTEGRITY", "The request conflicts with existing data"));
+            }
+        }
         log.error("Unexpected error", e);
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(ErrorResponse.of("INTERNAL_ERROR", "Unexpected error"));
+    }
+
+    private SQLException findSqlException(Throwable t) {
+        while (t != null) {
+            if (t instanceof SQLException sql) {
+                return sql;
+            }
+            t = t.getCause();
+        }
+        return null;
     }
 }

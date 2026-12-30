@@ -1,4 +1,6 @@
-# Locking experiment (SQL level, pgbench)
+# Locking experiment (Historical PostgreSQL SQL level, pgbench)
+
+> **Historical PostgreSQL Reference:** This `pgbench` experiment was authored for the original PostgreSQL 16 schema and is preserved for historical reference only. It is **not** a MySQL benchmark and does not run against MySQL 8.4.
 
 Shows why accounts are locked in ascending id order. It runs the same transfer logic as `TransferService`,
 directly in PostgreSQL, from many parallel clients.

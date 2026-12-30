@@ -2,13 +2,15 @@ spring:
   application:
     name: payments-ledger-service
   datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:5432/ledger}
-    username: ${DB_USER:ledger}
-    password: ${DB_PASSWORD:ledger}
+    url: ${DB_URL:jdbc:mysql://localhost:3308/ledger?useUnicode=true&characterEncoding=utf8&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&preserveInstants=true&sslMode=DISABLED&allowPublicKeyRetrieval=true}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    username: ${DB_USER:ledger_app}
+    password: ${DB_PASSWORD:ledger_app_dev}
     hikari:
       maximum-pool-size: ${DB_POOL_SIZE:20}
-      # A transfer never needs to wait long for a row lock; fail fast instead of hanging.
-      connection-init-sql: "SET lock_timeout = '10s'"
+      transaction-isolation: TRANSACTION_READ_COMMITTED
+      # Fail fast on row-lock contention instead of hanging; UTC and READ COMMITTED enforced per session.
+      connection-init-sql: "SET SESSION innodb_lock_wait_timeout = 10, SESSION time_zone = '+00:00'"
   jpa:
     open-in-view: false
     hibernate:
@@ -19,6 +21,8 @@ spring:
           time_zone: UTC
   flyway:
     enabled: true
+    user: ${FLYWAY_USER:ledger_migrator}
+    password: ${FLYWAY_PASSWORD:ledger_migrator_dev}
   data:
     redis:
       host: ${REDIS_HOST:localhost}

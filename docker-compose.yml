@@ -1,21 +1,29 @@
-# Local stack: PostgreSQL + Redis + the app.
+# Local stack: MySQL 8.4 (InnoDB) + Redis 7 + the app.
 # Usage:  cp .env.example .env   (edit the values)   then   docker compose up --build
 services:
-  postgres:
-    image: postgres:16-alpine
+  mysql:
+    image: mysql:8.4
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --default-time-zone=+00:00
+      - --innodb-rollback-on-timeout=ON
+      - --log-bin-trust-function-creators=1
     environment:
-      POSTGRES_DB: ledger
-      POSTGRES_USER: ledger
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      MYSQL_DATABASE: ledger
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+      MYSQL_MIGRATOR_PASSWORD: ${MYSQL_MIGRATOR_PASSWORD:?Set MYSQL_MIGRATOR_PASSWORD in .env}
+      MYSQL_APP_PASSWORD: ${MYSQL_APP_PASSWORD:?Set MYSQL_APP_PASSWORD in .env}
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - mysqldata:/var/lib/mysql
+      - ./docker/mysql/init:/docker-entrypoint-initdb.d:ro
     ports:
-      - "5432:5432"
+      - "127.0.0.1:${MYSQL_HOST_PORT:-3308}:3306"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ledger -d ledger"]
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p$$MYSQL_ROOT_PASSWORD --silent"]
       interval: 5s
       timeout: 3s
-      retries: 10
+      retries: 20
 
   redis:
     image: redis:7-alpine
@@ -30,20 +38,22 @@ services:
   app:
     build: .
     depends_on:
-      postgres:
+      mysql:
         condition: service_healthy
       redis:
         condition: service_healthy
     environment:
-      DB_URL: jdbc:postgresql://postgres:5432/ledger
-      DB_USER: ledger
-      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      DB_URL: jdbc:mysql://mysql:3306/ledger?useUnicode=true&characterEncoding=utf8&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&preserveInstants=true&sslMode=DISABLED&allowPublicKeyRetrieval=true
+      DB_USER: ledger_app
+      DB_PASSWORD: ${MYSQL_APP_PASSWORD}
+      FLYWAY_USER: ledger_migrator
+      FLYWAY_PASSWORD: ${MYSQL_MIGRATOR_PASSWORD}
       REDIS_HOST: redis
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env (openssl rand -base64 32)}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
     ports:
-      - "8080:8080"
+      - "${APP_PORT:-8081}:8080"
 
 volumes:
-  pgdata:
+  mysqldata:

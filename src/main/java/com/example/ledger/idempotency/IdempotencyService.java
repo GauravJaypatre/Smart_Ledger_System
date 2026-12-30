@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -13,9 +14,10 @@ import org.springframework.stereotype.Service;
 /**
  * Makes money-moving requests safe to retry.
  *
- * Flow (see PaymentFacade): begin() claims the key with INSERT ... ON CONFLICT DO NOTHING, which is atomic
- * and race-free; the business transaction calls complete() as its last step, so the "completed" marker commits
- * atomically with the ledger entries; on failure the facade calls release() so the client may retry the same key.
+ * Flow (see PaymentFacade): begin() claims the key with an atomic INSERT guarded by uq_idempotency
+ * (handling DuplicateKeyException precisely without suppressing unrelated errors); the business transaction
+ * calls complete() as its last step so the "completed" marker commits atomically with the ledger entries;
+ * on failure the facade calls release() so the client may retry the same key.
  */
 @Service
 public class IdempotencyService {
@@ -41,10 +43,16 @@ public class IdempotencyService {
                 userId, key, Timestamp.from(Instant.now().minusSeconds(inProgressTimeoutSeconds)));
 
         for (int attempt = 0; attempt < 3; attempt++) {
-            int inserted = jdbc.update("INSERT INTO idempotency_keys (user_id, idempotency_key, request_hash, status) "
-                            + "VALUES (?, ?, ?, 'IN_PROGRESS') ON CONFLICT (user_id, idempotency_key) DO NOTHING",
-                    userId, key, requestHash);
-            if (inserted == 1) {
+            boolean claimed = false;
+            try {
+                jdbc.update("INSERT INTO idempotency_keys (user_id, idempotency_key, request_hash, status) "
+                                + "VALUES (?, ?, ?, 'IN_PROGRESS')",
+                        userId, key, requestHash);
+                claimed = true;
+            } catch (DuplicateKeyException ignored) {
+                // Another request already inserted (user_id, idempotency_key); inspect its state below.
+            }
+            if (claimed) {
                 return new Outcome(State.CLAIMED, null);
             }
             List<Map<String, Object>> rows = jdbc.queryForList(
@@ -68,7 +76,7 @@ public class IdempotencyService {
     /** Must be called inside the business transaction (it shares that transaction's connection). */
     public void complete(IdempotencyContext ctx, String responseBody) {
         int updated = jdbc.update("UPDATE idempotency_keys SET status = 'COMPLETED', response_body = ?, "
-                        + "completed_at = now() WHERE user_id = ? AND idempotency_key = ? AND status = 'IN_PROGRESS'",
+                        + "completed_at = UTC_TIMESTAMP(6) WHERE user_id = ? AND idempotency_key = ? AND status = 'IN_PROGRESS'",
                 responseBody, ctx.userId(), ctx.key());
         if (updated != 1) {
             throw new IllegalStateException("Idempotency claim missing for key " + ctx.key());

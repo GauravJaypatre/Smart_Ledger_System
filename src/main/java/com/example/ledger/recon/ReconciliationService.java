@@ -1,5 +1,6 @@
 package com.example.ledger.recon;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 
@@ -30,9 +31,15 @@ public class ReconciliationService {
                     + "WHERE a.balance <> COALESCE(e.net, 0) ORDER BY a.id";
 
     private static final String UNBALANCED_TRANSACTIONS =
-            "SELECT transaction_id FROM ledger_entries GROUP BY transaction_id "
-                    + "HAVING SUM(CASE WHEN direction = 'DEBIT' THEN amount ELSE -amount END) <> 0 "
-                    + "ORDER BY transaction_id";
+            "SELECT t.id FROM transactions t "
+                    + "LEFT JOIN ledger_entries e ON e.transaction_id = t.id "
+                    + "GROUP BY t.id "
+                    + "HAVING COUNT(e.id) <> 2 "
+                    + "    OR SUM(CASE WHEN e.direction = 'DEBIT' THEN e.amount ELSE 0 END) "
+                    + "       <> SUM(CASE WHEN e.direction = 'CREDIT' THEN e.amount ELSE 0 END) "
+                    + "    OR SUM(CASE WHEN e.direction = 'DEBIT' THEN 1 ELSE 0 END) <> 1 "
+                    + "    OR SUM(CASE WHEN e.direction = 'CREDIT' THEN 1 ELSE 0 END) <> 1 "
+                    + "ORDER BY t.id";
 
     private final JdbcTemplate jdbc;
     private volatile ReconciliationResult last;
@@ -67,7 +74,7 @@ public class ReconciliationService {
     }
 
     private long scalar(String sql) {
-        Long value = jdbc.queryForObject(sql, Long.class);
-        return value == null ? 0L : value;
+        BigDecimal value = jdbc.queryForObject(sql, BigDecimal.class);
+        return value == null ? 0L : value.longValueExact();
     }
 }

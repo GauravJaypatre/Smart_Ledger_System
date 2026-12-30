@@ -17,6 +17,6 @@ jobs:
           java-version: '17'
           cache: maven
 
-      # ubuntu-latest runners include Docker, which Testcontainers uses for PostgreSQL and Redis.
+      # ubuntu-latest runners include Docker, which Testcontainers uses for MySQL 8.4 and Redis.
       - name: Build and run all tests
         run: mvn -B verify
