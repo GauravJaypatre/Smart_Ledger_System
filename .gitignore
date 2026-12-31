@@ -5,3 +5,7 @@ target/
 *.iml
 .vscode/
 .DS_Store
+Thumbs.db
+*.bak
+*.tmp
+*.orig
